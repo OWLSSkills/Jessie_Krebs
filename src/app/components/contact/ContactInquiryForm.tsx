@@ -68,6 +68,8 @@ function makeRange(idSuffix: number): DateRange {
     };
 }
 
+
+
 export function ContactInquiryForm() {
     const [form, setForm] = useState<FormState>({
         experienceFor: "",
@@ -109,6 +111,8 @@ export function ContactInquiryForm() {
 
         return "";
     }, [form.experienceFor]);
+
+
 
     function updateField<K extends keyof FormState>(key: K, value: FormState[K]) {
         setForm((prev) => ({
@@ -830,33 +834,47 @@ ${organizer} submitted at ${timestamp}.`;
             </section>
 
             <section className={styles.sectionBlock}>
-                <label className={styles.choiceRow}>
+                <div className={styles.choiceRow}>
                     <input
+                        id="agreedToTerms"
                         type="checkbox"
                         checked={form.agreedToTerms}
-                        onChange={(e) => updateField("agreedToTerms", e.target.checked)}
+                        onChange={(e) =>
+                            updateField("agreedToTerms", e.target.checked)
+                        }
                     />
+
                     <span>
-                        By sending an email to OWLS Skills, I agree to OWLS Skills{" "}
+                        <label htmlFor="agreedToTerms">
+                            By sending an email to OWLS Skills, I agree to OWLS Skills
+                        </label>{" "}
+
                         <button
                             type="button"
                             className={styles.privacyButton}
                             onClick={() => setIsTermsOpen(true)}
                         >
                             Terms & Conditions
-                        </button> and{" "}
+                        </button>
+
+                        {" and "}
+
                         <button
                             type="button"
                             className={styles.privacyButton}
-                            onClick={() => setIsPrivacyOpen(true)}
+                            onClick={() => {
+                                setIsPrivacyOpen(true);
+                            }}
                         >
                             Privacy Policy
                         </button>
                     </span>
-                </label>
+                </div>
 
                 {errors.agreedToTerms && (
-                    <p className={styles.errorText}>{errors.agreedToTerms}</p>
+                    <p className={styles.errorText}>
+                        {errors.agreedToTerms}
+                    </p>
                 )}
             </section>
             <section className={styles.sectionBlock}>
@@ -927,16 +945,22 @@ ${organizer} submitted at ${timestamp}.`;
                         className={styles.modalCard}
                         onClick={(event) => event.stopPropagation()}
                     >
-                        <h2 id="contact-success-title" className={styles.modalTitle}>
+                        <h2
+                            id="contact-success-title"
+                            className={styles.modalTitle}
+                        >
                             Request Sent Successfully
                         </h2>
 
                         <p className={styles.modalIntro}>
-                            Your custom course request has been sent to Jessie. Here is the message that was sent:
+                            Your custom course request has been sent to
+                            Jessie. Here is the message that was sent:
                         </p>
 
                         <div className={styles.messagePreview}>
-                            <pre className={styles.messagePreviewText}>{lastSubmittedMessage}</pre>
+                            <pre className={styles.messagePreviewText}>
+                                {lastSubmittedMessage}
+                            </pre>
                         </div>
 
                         <div className={styles.modalActions}>
@@ -948,8 +972,20 @@ ${organizer} submitted at ${timestamp}.`;
                 </div>
             ) : null}
 
+            {/* Privacy Policy Modal */}
+            <PrivacyPolicyModal
+                isOpen={isPrivacyOpen}
+                onClose={() => setIsPrivacyOpen(false)}
+            />
+
+            {/* Terms and Conditions Modal */}
+            <TermsConditionsModal
+                isOpen={isTermsOpen}
+                onClose={() => setIsTermsOpen(false)}
+            />
+
         </form>
-
-
     );
 }
+
+
