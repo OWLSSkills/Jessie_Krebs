@@ -797,7 +797,7 @@ ${organizer} submitted at ${timestamp}.`;
                     )}
                 </div>
             </section>
-            <div className={styles.honeypot} aria-hidden="true">
+            {/* <div className={styles.honeypot} aria-hidden="true">
                 <label htmlFor="website">
                     Website
                 </label>
@@ -811,7 +811,7 @@ ${organizer} submitted at ${timestamp}.`;
                     tabIndex={-1}
                     autoComplete="off"
                 />
-            </div>
+            </div> */}
 
             <section className={styles.sectionBlock}>
                 <h2 className={styles.sectionTitle}>7. Objectives &amp; Outcomes</h2>
