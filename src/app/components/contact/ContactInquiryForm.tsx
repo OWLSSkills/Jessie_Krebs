@@ -5,7 +5,6 @@ import styles from "./ContactInquiryForm.module.css";
 import { SquareButton } from "../interaction/SquareButton";
 import { PrivacyPolicyModal } from "../modals/PrivacyPolicy/PrivacyPolicyModal";
 import { TermsConditionsModal } from "../modals/TermsAndConditions/TermsAndConditionsModal";
-import { Turnstile } from "@marsidev/react-turnstile";
 
 type ExperienceFor = "company" | "private-group" | "other" | "";
 
@@ -98,8 +97,6 @@ export function ContactInquiryForm() {
     const [submitStatus, setSubmitStatus] = useState<"idle" | "sending" | "success" | "error">("idle");
     const [submitMessage, setSubmitMessage] = useState("");
     const [isPrivacyOpen, setIsPrivacyOpen] = useState(false);
-    const [turnstileToken, setTurnstileToken] = useState("");
-    const [website, setWebsite] = useState("");
     const followUpLabel = useMemo(() => {
         if (form.experienceFor === "company") {
             return "What is the name of the company or organization?";
@@ -246,10 +243,6 @@ export function ContactInquiryForm() {
         if (!form.agreedToTerms) {
             nextErrors.agreedToTerms = "You must agree before submitting.";
         }
-        if (!turnstileToken) {
-            nextErrors.turnstileToken =
-                "Please complete the anti-bot verification.";
-        }
         return nextErrors;
     }
 
@@ -358,10 +351,15 @@ ${organizer} submitted at ${timestamp}.`;
     }
 
 
-    async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    async function handleSubmit(
+        event: React.FormEvent<HTMLFormElement>
+    ) {
         event.preventDefault();
 
+        if (submitStatus === "sending") return;
+
         const nextErrors = validate();
+
         setErrors(nextErrors);
         setSubmitted(true);
         setSubmitMessage("");
@@ -370,8 +368,6 @@ ${organizer} submitted at ${timestamp}.`;
             setSubmitStatus("error");
             return;
         }
-
-
 
         const message = buildSubmissionMessage();
 
@@ -384,33 +380,44 @@ ${organizer} submitted at ${timestamp}.`;
                     "Content-Type": "application/json",
                 },
                 body: JSON.stringify({
-                    subject: "NEW CUSTOM COURSE REQUEST!!!",
                     message,
-                    formData: form,
-                    turnstileToken,
-                    website,
-
-
                 }),
             });
 
-
-
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(data?.message || "Unable to send request.");
+            /*
+             * Vercel Firewall may return a non-JSON response
+             * when blocking or rate-limiting a request.
+             */
+            if (response.status === 429) {
+                throw new Error(
+                    "Too many requests were submitted. Please wait and try again."
+                );
             }
 
+            if (response.status === 403) {
+                throw new Error(
+                    "We could not verify your submission. Please refresh and try again."
+                );
+            }
+
+            const data = await response.json().catch(() => null);
+
+            if (!response.ok || data?.ok !== true) {
+                throw new Error(
+                    data?.message || "Unable to send request."
+                );
+            }
 
             setSubmitStatus("success");
             setSubmitMessage("Your request was sent successfully.");
             setLastSubmittedMessage(message);
             setShowSuccessModal(true);
-            setTurnstileToken("");
+
         } catch (error) {
             console.error(error);
+
             setSubmitStatus("error");
+
             setSubmitMessage(
                 error instanceof Error
                     ? error.message
@@ -797,21 +804,7 @@ ${organizer} submitted at ${timestamp}.`;
                     )}
                 </div>
             </section>
-            {/* <div className={styles.honeypot} aria-hidden="true">
-                <label htmlFor="website">
-                    Website
-                </label>
 
-                <input
-                    id="website"
-                    name="website"
-                    type="text"
-                    value={website}
-                    onChange={(event) => setWebsite(event.target.value)}
-                    tabIndex={-1}
-                    autoComplete="off"
-                />
-            </div> */}
 
             <section className={styles.sectionBlock}>
                 <h2 className={styles.sectionTitle}>7. Objectives &amp; Outcomes</h2>
@@ -878,31 +871,6 @@ ${organizer} submitted at ${timestamp}.`;
                 )}
             </section>
             <section className={styles.sectionBlock}>
-                <Turnstile
-                    siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY!}
-                    onSuccess={(token) => {
-                        setTurnstileToken(token);
-
-                        setErrors((previous) => {
-                            const next = { ...previous };
-                            delete next.turnstileToken;
-                            return next;
-                        });
-                    }}
-                    onExpire={() => {
-                        setTurnstileToken("");
-                    }}
-                    onError={() => {
-                        setTurnstileToken("");
-                        setSubmitMessage(
-                            "The anti-bot verification could not load. Please refresh and try again."
-                        );
-                    }}
-                    options={{
-                        theme: "auto",
-                        size: "normal",
-                    }}
-                />
 
                 {errors.turnstileToken ? (
                     <p className={styles.errorText}>

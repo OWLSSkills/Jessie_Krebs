@@ -1,125 +1,61 @@
 import { NextResponse } from "next/server";
 import nodemailer from "nodemailer";
-import { contactRateLimit } from "@/lib/rate-limit";
+import { checkBotId } from "botid/server";
 
 type ContactRequestBody = {
-  subject?: unknown;
   message?: unknown;
-  turnstileToken?: unknown;
-  website?: unknown;
-};
-
-type TurnstileResponse = {
-  success: boolean;
-  "error-codes"?: string[];
-  hostname?: string;
-  action?: string;
 };
 
 function getRequiredEnv(name: string): string {
   const value = process.env[name];
 
   if (!value) {
-    throw new Error(`Missing required environment variable: ${name}`);
+    throw new Error(
+      `Missing required environment variable: ${name}`
+    );
   }
 
   return value;
 }
 
-function getClientIp(request: Request): string {
-  // Preferred when deployed directly on Vercel.
-  const vercelForwardedFor = request.headers.get("x-vercel-forwarded-for");
-
-  if (vercelForwardedFor) {
-    return vercelForwardedFor.split(",")[0]?.trim() || "unknown";
-  }
-
-  const forwardedFor = request.headers.get("x-forwarded-for");
-
-  if (forwardedFor) {
-    return forwardedFor.split(",")[0]?.trim() || "unknown";
-  }
-
-  return "unknown";
-}
-
-async function verifyTurnstileToken(
-  token: string,
-  ip: string
-): Promise<TurnstileResponse> {
-  const secret = getRequiredEnv("TURNSTILE_SECRET_KEY");
-
-  const formData = new FormData();
-  formData.append("secret", secret);
-  formData.append("response", token);
-
-  if (ip !== "unknown") {
-    formData.append("remoteip", ip);
-  }
-
-  const response = await fetch(
-    "https://challenges.cloudflare.com/turnstile/v0/siteverify",
-    {
-      method: "POST",
-      body: formData,
-      cache: "no-store",
-    }
-  );
-
-  if (!response.ok) {
-    throw new Error(
-      `Turnstile verification request failed with ${response.status}`
-    );
-  }
-
-  return (await response.json()) as TurnstileResponse;
-}
-
 export async function POST(request: Request) {
-  const ip = getClientIp(request);
-
   try {
     /*
-     * Rate-limit before parsing the body or calling Cloudflare/Gmail.
-     * This reduces work caused by abusive requests.
+     * Vercel BotID verification.
+     * Reject suspected bots before processing the request.
      */
-    const rateLimitResult = await contactRateLimit.limit(ip);
+    const verification = await checkBotId();
 
-    if (!rateLimitResult.success) {
-      const retryAfterSeconds = Math.max(
-        1,
-        Math.ceil((rateLimitResult.reset - Date.now()) / 1000)
-      );
+    if (verification.isBot) {
+      console.warn("Contact submission blocked by BotID.");
 
       return NextResponse.json(
         {
-          error: "RATE_LIMITED",
+          error: "BOT_DETECTED",
           message:
-            "Too many requests were submitted. Please wait and try again.",
-          retryAfterSeconds,
+            "We could not verify this submission. Please refresh and try again.",
         },
-        {
-          status: 429,
-          headers: {
-            "Retry-After": String(retryAfterSeconds),
-            "X-RateLimit-Limit": String(rateLimitResult.limit),
-            "X-RateLimit-Remaining": String(rateLimitResult.remaining),
-            "X-RateLimit-Reset": String(rateLimitResult.reset),
-          },
-        }
+        { status: 403 }
       );
     }
 
+    /*
+     * Parse and validate the request body.
+     */
     let body: ContactRequestBody;
 
     try {
-      body = (await request.json()) as ContactRequestBody;
-      if (typeof body.website === "string" && body.website.trim()) {
-        return NextResponse.json({
-          ok: true,
-          message: "Email sent successfully.",
-        });
+      const parsed = await request.json();
+
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        Array.isArray(parsed)
+      ) {
+        throw new Error("Invalid request body.");
       }
+
+      body = parsed;
     } catch {
       return NextResponse.json(
         {
@@ -130,39 +66,31 @@ export async function POST(request: Request) {
       );
     }
 
-    const subject =
-      typeof body.subject === "string" ? body.subject.trim() : "";
+    /*
+     * Define the subject on the server rather than
+     * allowing the browser to supply arbitrary subjects.
+     */
+    const subject = "NEW CUSTOM COURSE REQUEST!!!";
 
     const message =
-      typeof body.message === "string" ? body.message.trim() : "";
-
-    const turnstileToken =
-      typeof body.turnstileToken === "string"
-        ? body.turnstileToken.trim()
+      typeof body.message === "string"
+        ? body.message.trim()
         : "";
 
-    if (!subject || !message) {
+    if (!message) {
       return NextResponse.json(
         {
           error: "VALIDATION_ERROR",
-          message: "Subject and message are required.",
+          message: "A message is required.",
         },
         { status: 400 }
       );
     }
 
-    if (!turnstileToken) {
-      return NextResponse.json(
-        {
-          error: "CAPTCHA_REQUIRED",
-          message: "Please complete the anti-bot verification.",
-        },
-        { status: 400 }
-      );
-    }
-
-    // Prevent an attacker from sending excessively large emails.
-    if (subject.length > 150 || message.length > 10_000) {
+    /*
+     * Prevent excessively large emails.
+     */
+    if (message.length > 10_000) {
       return NextResponse.json(
         {
           error: "VALIDATION_ERROR",
@@ -172,24 +100,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const captchaResult = await verifyTurnstileToken(turnstileToken, ip);
-
-    if (!captchaResult.success) {
-      console.warn("Turnstile rejected submission", {
-        ip,
-        errorCodes: captchaResult["error-codes"],
-      });
-
-      return NextResponse.json(
-        {
-          error: "CAPTCHA_FAILED",
-          message:
-            "We could not verify this submission. Please refresh and try again.",
-        },
-        { status: 403 }
-      );
-    }
-
+    /*
+     * Configure email provider.
+     */
     const mailProvider = getRequiredEnv("MAIL_PROVIDER");
     const gmailUser = getRequiredEnv("GMAIL_USER");
     const gmailAppPass = getRequiredEnv("GMAIL_APP_PASS");
@@ -203,25 +116,28 @@ export async function POST(request: Request) {
       },
     });
 
-    await transporter.sendMail({
+    /*
+     * Send the email.
+     */
+    const result = await transporter.sendMail({
       from: gmailUser,
       to: mailTo,
-
-      // Consider setting this entirely on the server instead of accepting
-      // arbitrary subjects from the browser.
       subject,
-
       text: message,
-
-      // Until you separately send and validate the visitor's email,
-      // replies should remain pointed at your own mailbox.
       replyTo: gmailUser,
     });
+
+    if (!result.accepted?.length) {
+      throw new Error("Email was not accepted by the provider.");
+    }
+
+    console.info("Contact email accepted by mail provider.");
 
     return NextResponse.json({
       ok: true,
       message: "Email sent successfully.",
     });
+
   } catch (error) {
     console.error("Contact route error:", error);
 
